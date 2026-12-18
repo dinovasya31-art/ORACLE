@@ -42,6 +42,8 @@ source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
 pip install -e .
 python -m oracle_ingest.catalog --output-dir data/raw
 python -m oracle_ingest.catalog --output-dir data/raw --dataset-id 7710568760-RUBPNUBP
+python -m oracle_ingest.registry --output-dir data/raw --max-pages 2  # короткая проверка
+python -m oracle_ingest.registry --output-dir data/raw  # полная выгрузка
 python -m unittest discover -s tests
 ```
 
@@ -59,7 +61,7 @@ python -m unittest discover -s tests
 
 ## Текущий статус
 
-Ранний прототип: загрузка каталога и паспорта набора данных. Импорт транзакций, сопоставление закупок и бюджетных источников, интерфейс и аналитика ещё не реализованы.
+Ранний прототип: загрузчики каталога и постраничного API RUBPNUBP, документация и модульные тесты. Полная выгрузка ещё не проверена на живом API; импорт соглашений, сопоставление закупок, интерфейс и аналитика ещё не реализованы.
 
 См. `docs/architecture.md`, `docs/data_sources.md`, `docs/rubpnubp.md`, `docs/organization_identifiers.md` и `docs/roadmap.md`.
 
