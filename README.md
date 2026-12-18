@@ -61,7 +61,7 @@ python -m unittest discover -s tests
 
 Ранний прототип: загрузка каталога и паспорта набора данных. Импорт транзакций, сопоставление закупок и бюджетных источников, интерфейс и аналитика ещё не реализованы.
 
-См. `docs/architecture.md`, `docs/data_sources.md` и `docs/roadmap.md`.
+См. `docs/architecture.md`, `docs/data_sources.md`, `docs/rubpnubp.md`, `docs/organization_identifiers.md` и `docs/roadmap.md`.
 
 ## Лицензия
 
