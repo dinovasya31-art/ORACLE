@@ -39,10 +39,13 @@ ORACLE — открытая исследовательская система о
 ```bash
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
-pip install -r requirements.txt
+pip install -e .
 python -m oracle_ingest.catalog --output-dir data/raw
 python -m oracle_ingest.catalog --output-dir data/raw --dataset-id 7710568760-RUBPNUBP
+python -m unittest discover -s tests
 ```
+
+В Windows активируй окружение командой `.venv\\Scripts\\activate`.
 
 Сырые данные сохраняются локально в `data/raw/` и не должны коммититься в Git.
 
