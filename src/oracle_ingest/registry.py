@@ -75,7 +75,7 @@ def download_registry(output_dir: Path, *, page_size: int = 100,
     pages_to_fetch = min(page_count, max_pages) if max_pages else page_count
 
     started = datetime.now(timezone.utc)
-    run_name = started.strftime("%Y%m%dT%H%M%SZ")
+    run_name = started.strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = output_dir / DATASET_ID / run_name
     run_dir.mkdir(parents=True, exist_ok=False)
     pages_path = run_dir / "pages.jsonl"
@@ -116,7 +116,14 @@ def download_registry(output_dir: Path, *, page_size: int = 100,
             if page_number < pages_to_fetch and pause:
                 time.sleep(pause)
 
-    manifest["complete"] = pages_to_fetch == page_count
+    manifest["complete"] = (
+        pages_to_fetch == page_count
+        and manifest["records_saved"] == manifest["reported_record_count"]
+    )
+    if pages_to_fetch == page_count and not manifest["complete"]:
+        raise DownloadError(
+            "Downloaded record count does not match API recordCount; run is incomplete"
+        )
     manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
     save_json(manifest_path, manifest)
     LOG.info("Saved registry run to %s", run_dir)
@@ -131,7 +138,7 @@ def main() -> None:
     parser.add_argument("--pause", type=float, default=0.5,
                         help="Delay between API requests in seconds")
     parser.add_argument("--max-pages", type=int,
-                        help="Optional page limit for a test run; leaves complete=false")
+                        help="Optional page limit for a partial test run")
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO,
