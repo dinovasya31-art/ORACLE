@@ -1,4 +1,4 @@
-"""Download the Russian budget portal open-data catalog and dataset metadata."""
+"""Download the budget portal catalog and dataset passports."""
 from __future__ import annotations
 
 import argparse
@@ -7,13 +7,14 @@ import logging
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 from requests import Response
 
 CATALOG_URL = "https://budget.gov.ru/epbs/opendata/list.json"
-DATASET_META_URL = "https://budget.gov.ru/epbs/opendata/{dataset_id}/meta.json"
-USER_AGENT = "ORACLE-OpenBudget/0.1 (+https://github.com/dinovasya31-art/ORACLE)"
+OPENDATA_BASE_URL = "https://budget.gov.ru/epbs/opendata/"
+USER_AGENT = "ORACLE-OpenBudget/0.2 (+https://github.com/dinovasya31-art/ORACLE)"
 LOG = logging.getLogger("oracle_ingest")
 
 
@@ -21,8 +22,10 @@ class DownloadError(RuntimeError):
     """Raised when a source cannot be downloaded or validated."""
 
 
-def get_json(url: str, *, session: requests.Session | None = None,
-             attempts: int = 3, timeout: int = 45) -> Any:
+def get_json(url: str, *, params: dict[str, Any] | None = None,
+             session: requests.Session | None = None,
+             attempts: int = 3, timeout: int = 120) -> Any:
+    """GET JSON with bounded retries for transient HTTP/network failures."""
     if attempts < 1:
         raise ValueError("attempts must be at least 1")
     client = session or requests.Session()
@@ -30,7 +33,9 @@ def get_json(url: str, *, session: requests.Session | None = None,
     last_error: Exception | None = None
     for attempt in range(1, attempts + 1):
         try:
-            response: Response = client.get(url, headers=headers, timeout=timeout)
+            response: Response = client.get(
+                url, params=params, headers=headers, timeout=timeout
+            )
             response.raise_for_status()
             try:
                 return response.json()
@@ -49,13 +54,16 @@ def get_json(url: str, *, session: requests.Session | None = None,
 def save_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-                         encoding="utf-8")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     temporary.replace(path)
 
 
-def load_catalog(*, session: requests.Session | None = None) -> dict[str, Any]:
-    payload = get_json(CATALOG_URL, session=session)
+def load_catalog(*, session: requests.Session | None = None,
+                 attempts: int = 3) -> dict[str, Any]:
+    payload = get_json(CATALOG_URL, session=session, attempts=attempts)
     if not isinstance(payload, dict) or not isinstance(payload.get("meta"), list):
         raise DownloadError("Unexpected catalog schema: expected an object with meta[]")
     return payload
@@ -68,6 +76,34 @@ def find_dataset(catalog: dict[str, Any], dataset_id: str) -> dict[str, Any]:
     raise DownloadError(f"Dataset {dataset_id!r} was not found in the catalog")
 
 
+def metadata_url_from_entry(entry: dict[str, Any]) -> str:
+    """Resolve the passport URL from the catalog's link field."""
+    link = entry.get("link")
+    if not isinstance(link, str) or not link.strip():
+        raise DownloadError("Dataset catalog entry has no usable 'link' field")
+    if link.startswith(("https://", "http://")):
+        return link
+    return urljoin(OPENDATA_BASE_URL, link.removeprefix("null/"))
+
+
+def load_dataset_metadata(dataset_id: str, *, catalog: dict[str, Any] | None = None,
+                          session: requests.Session | None = None,
+                          attempts: int = 3) -> tuple[dict[str, Any], dict[str, Any]]:
+    current_catalog = catalog or load_catalog(session=session, attempts=attempts)
+    entry = find_dataset(current_catalog, dataset_id)
+    passport = get_json(
+        metadata_url_from_entry(entry), session=session, attempts=attempts
+    )
+    if not isinstance(passport, dict):
+        raise DownloadError(f"Unexpected metadata schema for {dataset_id}")
+    returned_id = passport.get("identifier")
+    if returned_id and returned_id != dataset_id:
+        raise DownloadError(
+            f"Passport identifier mismatch: expected {dataset_id}, got {returned_id}"
+        )
+    return entry, passport
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=Path("data/raw"))
@@ -75,22 +111,25 @@ def main() -> None:
     parser.add_argument("--attempts", type=int, default=3)
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
     if args.attempts < 1:
         parser.error("--attempts must be at least 1")
-    catalog = load_catalog()
+
+    catalog = load_catalog(attempts=args.attempts)
     catalog_path = args.output_dir / "catalog.json"
     save_json(catalog_path, catalog)
     LOG.info("Saved catalog: %s (%d datasets)", catalog_path, len(catalog["meta"]))
+
     if args.dataset_id:
-        entry = find_dataset(catalog, args.dataset_id)
-        metadata_url = DATASET_META_URL.format(dataset_id=args.dataset_id)
-        metadata = get_json(metadata_url, attempts=args.attempts)
-        meta_path = args.output_dir / f"{args.dataset_id}.meta.json"
-        save_json(meta_path, metadata)
+        entry, passport = load_dataset_metadata(
+            args.dataset_id, catalog=catalog, attempts=args.attempts
+        )
+        save_json(args.output_dir / f"{args.dataset_id}.meta.json", passport)
         save_json(args.output_dir / f"{args.dataset_id}.catalog-entry.json", entry)
-        LOG.info("Saved metadata for %s: %s", args.dataset_id, meta_path)
+        LOG.info("Saved passport for %s", args.dataset_id)
 
 
 if __name__ == "__main__":
